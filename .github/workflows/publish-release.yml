@@ -1,0 +1,74 @@
+name: Publish BESTgram Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.8.1)'
+        required: true
+        type: string
+      title:
+        description: 'Release title (e.g. BESTgram v2.8.1)'
+        required: true
+        type: string
+      notes:
+        description: 'Release changelog notes'
+        required: true
+        type: string
+      drive_file_id:
+        description: 'Google Drive file ID for BESTgram-release-arm64-v8a.apk'
+        required: true
+        type: string
+      expected_sha256:
+        description: 'Expected SHA-256 checksum of the signed release APK'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download signed Release APK
+        env:
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+        run: |
+          set -euo pipefail
+          URL="https://drive.usercontent.google.com/download?id=${DRIVE_FILE_ID}&export=download&confirm=t"
+          curl -fL --retry 3 --retry-delay 2 "$URL" -o BESTgram-release-arm64-v8a.apk
+          ls -lh BESTgram-release-arm64-v8a.apk
+
+      - name: Verify APK integrity & SHA-256
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          ACTUAL_SHA256=$(sha256sum BESTgram-release-arm64-v8a.apk | awk '{print $1}')
+          echo "Expected: ${EXPECTED_SHA256}"
+          echo "Actual:   ${ACTUAL_SHA256}"
+          if [ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]; then
+            echo "::error::SHA-256 mismatch! Aborting release."
+            exit 1
+          fi
+          unzip -tq BESTgram-release-arm64-v8a.apk
+
+      - name: Publish GitHub Release (triggers In-App Update)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" BESTgram-release-arm64-v8a.apk --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --notes "${NOTES}" --latest
+          else
+            gh release create "${TAG}" BESTgram-release-arm64-v8a.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${TITLE}" \
+              --notes "${NOTES}" \
+              --latest
+          fi
